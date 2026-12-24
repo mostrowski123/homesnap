@@ -7,14 +7,18 @@ final class HomeGate {
     static final int ACTIVITY_TYPE_HOME = 2;
     static final int ACTIVITY_TYPE_RECENTS = 3;
 
-    // ColorOS moves recents up about 10 ms after the cancel. Any later and it is the user's next gesture.
-    private static final long RESTORE_WINDOW_MS = 100;
+    // How long after the cancel ColorOS may take to move recents up. A Find N6 takes 15-32 ms and a
+    // realme GT3 up to 133 ms. Any later and it is treated as the user's next gesture.
+    static final long RESTORE_WINDOW_MS = 250;
 
     private boolean lastWasRecents;
     private boolean canceled;
     private long canceledAtMs;
 
-    /** Cancels only when home directly follows recents, so back gestures are left alone. */
+    /**
+     * Cancels only when home directly follows recents, so back gestures are left alone. Leaving the
+     * recents screen for home looks the same and is canceled too, which made no visible difference.
+     */
     synchronized Action onMovedToFront(int activityType, long nowMs) {
         boolean isRecents = activityType == ACTIVITY_TYPE_RECENTS;
         boolean endOfHomeGesture = lastWasRecents && activityType == ACTIVITY_TYPE_HOME;

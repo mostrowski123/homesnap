@@ -37,8 +37,6 @@ public final class HelperService extends Binder {
     private static final int WINDOWING_MODE_UNDEFINED = 0;
     // Quick switch brings home up for 12-31 ms before the target app, so this leaves a margin.
     private static final long CANCEL_DELAY_MS = 60;
-    // Covers a gesture that had no recents transition to cancel, so no restore follows.
-    private static final long CLEAR_TRANSLUCENT_AFTER_MS = 100;
 
     private final HomeGate gate = new HomeGate();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -126,7 +124,8 @@ public final class HelperService extends Binder {
         try {
             // Recorded first: recents can come to the front before the call returns.
             gate.onCanceled(SystemClock.uptimeMillis());
-            handler.postDelayed(clearTranslucent, CLEAR_TRANSLUCENT_AFTER_MS);
+            // For when no restore follows, such as leaving recents for home. Must not beat a late restore.
+            handler.postDelayed(clearTranslucent, HomeGate.RESTORE_WINDOW_MS);
 
             Object wct = newTransaction();
             setForceTranslucent.invoke(wct, recentsToken, true);

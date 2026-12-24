@@ -66,12 +66,30 @@ public class HomeGateTest {
     }
 
     @Test
+    public void slowPhoneStillRestoresHome() {
+        // A realme GT3 took up to 133 ms, going by the log in issue 1.
+        recents(4000);
+        home(4133);
+        gate.onCanceled(4193);
+        assertEquals(HomeGate.Action.RESTORE_HOME, recents(4326));
+    }
+
+    @Test
     public void recentsAfterTheWindowIsANewGesture() {
         recents(2000);
         home(2100);
         gate.onCanceled(2200);
-        assertEquals(HomeGate.Action.NONE, recents(2301));
-        assertEquals(HomeGate.Action.CANCEL_ANIMATION, home(2400));
+        assertEquals(HomeGate.Action.NONE, recents(2451));
+        assertEquals(HomeGate.Action.CANCEL_ANIMATION, home(2500));
+    }
+
+    @Test
+    public void openingAnAppEndsTheWaitForRecents() {
+        recents(5000);
+        home(5100);
+        gate.onCanceled(5160);
+        assertEquals(HomeGate.Action.NONE, app(5200));
+        assertEquals(HomeGate.Action.NONE, recents(5250));
     }
 
     @Test
