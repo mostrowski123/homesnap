@@ -6,6 +6,7 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
+import android.os.SystemClock;
 
 import rikka.shizuku.Shizuku;
 
@@ -19,10 +20,12 @@ public final class App extends Application {
     // Often while waiting, so the helper returns soon after Shizuku does following a reboot.
     private static final long CHECK_WHILE_WAITING_MS = 60_000;
     private static final long CHECK_WHILE_RUNNING_MS = 15 * 60_000;
+    // Shizuku doesn't report a helper that fails to start, so ask again on the first check after this.
+    private static final long START_TIMEOUT_MS = 30_000;
 
     private SharedPreferences prefs;
     private Shizuku.UserServiceArgs helperArgs;
-    private boolean bindRequested;
+    private long bindRequestedAtMs; // 0 if there is no request to wait for.
     private boolean helperConnected;
     private StateListener stateListener;
 
@@ -36,7 +39,7 @@ public final class App extends Application {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             helperConnected = false;
-            bindRequested = false;
+            bindRequestedAtMs = 0;
             sync();
         }
     };
@@ -53,7 +56,7 @@ public final class App extends Application {
         Shizuku.addBinderReceivedListenerSticky(this::sync);
         Shizuku.addBinderDeadListener(() -> {
             helperConnected = false;
-            bindRequested = false;
+            bindRequestedAtMs = 0;
             onStateChanged();
         });
         Shizuku.addRequestPermissionResultListener((requestCode, grantResult) -> sync());
@@ -92,13 +95,17 @@ public final class App extends Application {
             if (!isEnabled()) {
                 Shizuku.unbindUserService(helperArgs, connection, true);
                 helperConnected = false;
-                bindRequested = false;
-            } else if (!bindRequested) {
-                bindRequested = true;
+                bindRequestedAtMs = 0;
+            } else if (!helperConnected && !isHelperStarting()) {
+                bindRequestedAtMs = SystemClock.elapsedRealtime();
                 Shizuku.bindUserService(helperArgs, connection);
             }
         }
         onStateChanged();
+    }
+
+    private boolean isHelperStarting() {
+        return bindRequestedAtMs != 0 && SystemClock.elapsedRealtime() - bindRequestedAtMs < START_TIMEOUT_MS;
     }
 
     private void onStateChanged() {
