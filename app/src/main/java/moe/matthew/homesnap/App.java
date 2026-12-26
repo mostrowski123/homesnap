@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.IBinder;
 import android.os.SystemClock;
+import android.util.Log;
 
 import rikka.shizuku.Shizuku;
 
@@ -20,29 +21,33 @@ public final class App extends Application {
     // Often while waiting, so the helper returns soon after Shizuku does following a reboot.
     private static final long CHECK_WHILE_WAITING_MS = 60_000;
     private static final long CHECK_WHILE_RUNNING_MS = 15 * 60_000;
-    // Shizuku doesn't report a helper that fails to start, so ask again on the first check after this.
-    private static final long START_TIMEOUT_MS = 30_000;
 
     private SharedPreferences prefs;
     private Shizuku.UserServiceArgs helperArgs;
-    private long bindRequestedAtMs; // 0 if there is no request to wait for.
-    private boolean helperConnected;
+    private final HelperRecovery recovery = new HelperRecovery(Shizuku::getBinder,
+            () -> Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED);
+    private HelperConnection connection;
     private StateListener stateListener;
 
-    private final ServiceConnection connection = new ServiceConnection() {
+    // Ignore callbacks belonging to a previous Shizuku server.
+    private final class HelperConnection implements ServiceConnection {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            helperConnected = binder != null && binder.pingBinder();
+            if (this != connection) return;
+            recovery.onHelperConnectionChanged(binder != null && binder.pingBinder());
             onStateChanged();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            helperConnected = false;
-            bindRequestedAtMs = 0;
-            sync();
+            if (this != connection) return;
+            recovery.onHelperConnectionChanged(false);
+            // Shizuku removes the old connection from its cache after this callback returns.
+            getMainExecutor().execute(() -> {
+                if (this == connection && isEnabled()) sync();
+            });
         }
-    };
+    }
 
     @Override
     public void onCreate() {
@@ -53,10 +58,16 @@ public final class App extends Application {
                 .processNameSuffix("helper")
                 .version(BuildConfig.VERSION_CODE);
 
-        Shizuku.addBinderReceivedListenerSticky(this::sync);
+        Shizuku.addBinderReceivedListenerSticky(() -> {
+            IBinder binder = Shizuku.getBinder();
+            if (binder == null) return;
+            if (recovery.onShizukuBinderChanged(binder)) connection = new HelperConnection();
+            sync();
+        });
         Shizuku.addBinderDeadListener(() -> {
-            helperConnected = false;
-            bindRequestedAtMs = 0;
+            if (Shizuku.getBinder() != null) return; // A newer server already arrived.
+            recovery.onShizukuBinderChanged(null);
+            connection = null;
             onStateChanged();
         });
         Shizuku.addRequestPermissionResultListener((requestCode, grantResult) -> sync());
@@ -68,49 +79,45 @@ public final class App extends Application {
 
     void setEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply();
-        if (enabled && isShizukuRunning() && !hasPermission()) {
-            Shizuku.requestPermission(0);
-        }
+        recovery.onUserToggle(enabled, stateListener != null);
         sync();
     }
 
-    boolean isShizukuRunning() {
-        return Shizuku.pingBinder();
-    }
-
-    boolean hasPermission() {
-        return Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
-    }
-
-    boolean isHelperConnected() {
-        return helperConnected;
+    HelperRecovery.Status status() {
+        return recovery.status(isEnabled());
     }
 
     void setStateListener(StateListener listener) {
         stateListener = listener;
+        if (listener == null) recovery.onActivityPaused();
     }
 
     void sync() {
-        if (isShizukuRunning() && hasPermission()) {
-            if (!isEnabled()) {
-                Shizuku.unbindUserService(helperArgs, connection, true);
-                helperConnected = false;
-                bindRequestedAtMs = 0;
-            } else if (!helperConnected && !isHelperStarting()) {
-                bindRequestedAtMs = SystemClock.elapsedRealtime();
-                Shizuku.bindUserService(helperArgs, connection);
+        boolean enabled = isEnabled();
+        HelperRecovery.Action action = HelperRecovery.Action.NONE;
+        try {
+            action = recovery.nextAction(enabled, SystemClock.elapsedRealtime());
+            switch (action) {
+                case REQUEST_PERMISSION -> Shizuku.requestPermission(0);
+                case BIND -> Shizuku.bindUserService(helperArgs, connection);
+                case UNBIND -> {
+                    Shizuku.unbindUserService(helperArgs, connection, true);
+                    recovery.onHelperUnbound();
+                }
+                case NONE -> { }
             }
+        } catch (RuntimeException failure) {
+            recovery.onShizukuFailure(action, failure);
+            String operation = action == HelperRecovery.Action.NONE ? "permission check" : action.name();
+            Log.w("HomeSnap", "Shizuku failed during " + operation, failure);
         }
         onStateChanged();
     }
 
-    private boolean isHelperStarting() {
-        return bindRequestedAtMs != 0 && SystemClock.elapsedRealtime() - bindRequestedAtMs < START_TIMEOUT_MS;
-    }
-
     private void onStateChanged() {
         if (isEnabled()) {
-            HelperCheckJob.schedule(this, helperConnected ? CHECK_WHILE_RUNNING_MS : CHECK_WHILE_WAITING_MS);
+            boolean running = status() == HelperRecovery.Status.ON;
+            HelperCheckJob.schedule(this, running ? CHECK_WHILE_RUNNING_MS : CHECK_WHILE_WAITING_MS);
         } else {
             HelperCheckJob.cancel(this);
         }

@@ -25,14 +25,43 @@ To update, install a newer APK over the old one.
 
 Start Shizuku the way you normally do. HomeSnap checks about once a minute and reconnects by itself, so you don't have to open it. In testing it was back 51 seconds after Shizuku started. Opening HomeSnap makes it reconnect straight away.
 
+## Optional recovery after restarting Shizuku
+
+If Android has reclaimed HomeSnap's app process, restarting Shizuku can leave you
+waiting for the next scheduled check. To reconnect sooner, send an explicit
+broadcast once Shizuku is ready. This wakes HomeSnap without opening its screen.
+HomeSnap must already be switched on and authorized in Shizuku.
+
+In Tasker, if it already has `android.permission.DUMP`, add **Send Intent** after
+the step that waits for Shizuku. Leave the other fields at their defaults.
+
+| Field | Value |
+|---|---|
+| Action | `moe.matthew.homesnap.RECOVER` |
+| Package | `moe.matthew.homesnap` |
+| Class | `moe.matthew.homesnap.RecoveryReceiver` |
+| Target | Broadcast Receiver |
+
+Alternatively, use ADB:
+
+```sh
+adb shell am broadcast -a moe.matthew.homesnap.RECOVER -n moe.matthew.homesnap/moe.matthew.homesnap.RecoveryReceiver
+```
+
+Android checks the sender's `android.permission.DUMP` permission. The receiver
+cannot turn on HomeSnap, grant Shizuku access or run a supplied command.
+To verify recovery, swipe home and try tapping an icon right away. Broadcast
+delivery alone doesn't confirm that the helper started.
+
 ## What the status line means
 
 | Status | Meaning |
 |---|---|
 | Off. | The switch is off, and going home works the way ColorOS normally does. |
+| Could not confirm the helper stopped. | The switch is off. Reopen HomeSnap when Shizuku is ready to retry stopping the helper. |
 | On. | HomeSnap is working. |
 | Starting... | The helper is starting. This should only take a moment. |
-| Waiting for Shizuku. | Shizuku isn't running. Start it in the Shizuku app. |
+| Waiting for Shizuku. | HomeSnap hasn't connected yet. Check that Shizuku is running. |
 | Allow HomeSnap when Shizuku asks. | HomeSnap needs permission. If Shizuku doesn't ask, allow it in the Shizuku app. |
 
 ## Troubleshooting

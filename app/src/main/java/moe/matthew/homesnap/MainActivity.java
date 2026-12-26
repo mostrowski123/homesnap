@@ -55,15 +55,13 @@ public final class MainActivity extends Activity implements App.StateListener {
     }
 
     private String statusText() {
-        if (!app.isEnabled()) {
-            return "Off.";
-        }
-        if (!app.isShizukuRunning()) {
-            return "Waiting for Shizuku. Start it in the Shizuku app.";
-        }
-        if (!app.hasPermission()) {
-            return "Allow HomeSnap when Shizuku asks. If it doesn't ask, allow it in the Shizuku app.";
-        }
-        return app.isHelperConnected() ? "On." : "Starting...";
+        return switch (app.status()) {
+            case OFF -> "Off.";
+            case STOP_UNCONFIRMED -> "Could not confirm the helper stopped. Reopen HomeSnap when Shizuku is ready.";
+            case WAITING_FOR_SHIZUKU -> "Waiting for Shizuku. Check that it is running and connected.";
+            case PERMISSION_REQUIRED -> "Allow HomeSnap when Shizuku asks. If it doesn't ask, allow it in the Shizuku app.";
+            case STARTING -> "Starting...";
+            case ON -> "On.";
+        };
     }
 }
